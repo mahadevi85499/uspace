@@ -15,6 +15,7 @@ import {
   ChevronLeft,
   ChevronRight
 } from "lucide-react";
+import { useLocation } from "wouter";
 
 interface WorkspaceSidebarProps {
   activeWorkspace: string;
@@ -73,6 +74,7 @@ const WorkspaceSidebar = ({ activeWorkspace, onWorkspaceChange }: WorkspaceSideb
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [, navigate] = useLocation();
 
   useEffect(() => {
     const fetchMetrics = async () => {
@@ -226,6 +228,7 @@ const WorkspaceSidebar = ({ activeWorkspace, onWorkspaceChange }: WorkspaceSideb
               variant="ghost"
               size="icon"
               className="text-sidebar-foreground hover:bg-sidebar-accent"
+              onClick={() => navigate('/settings')}
             >
               <Settings className="h-4 w-4" />
             </Button>

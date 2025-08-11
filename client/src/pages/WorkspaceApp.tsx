@@ -4,7 +4,8 @@ import ProductivityWorkspace from "@/components/workspaces/ProductivityWorkspace
 import VisualsWorkspace from "@/components/workspaces/VisualsWorkspace";
 import EntertainmentWorkspace from "@/components/workspaces/EntertainmentWorkspace";
 import ScratchpadWorkspace from "@/components/workspaces/ScratchpadWorkspace";
-import { useLocation } from "wouter";
+import SettingsPage from "@/pages/SettingsPage";
+import { useLocation, Route, Switch } from "wouter";
 
 const WorkspaceApp = () => {
   const [activeWorkspace, setActiveWorkspace] = useState("productivity");
@@ -51,7 +52,14 @@ const WorkspaceApp = () => {
         onWorkspaceChange={setActiveWorkspace}
       />
       <div className="flex-1 overflow-auto">
-        {renderWorkspace()}
+        <Switch>
+          <Route path="/settings">
+            <SettingsPage />
+          </Route>
+          <Route>
+            {renderWorkspace()}
+          </Route>
+        </Switch>
       </div>
     </div>
   );

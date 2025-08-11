@@ -68,9 +68,36 @@ export function useGitRepo(directoryPath?: string) {
     }
   };
 
-  const createAndPushToGitHub = async (repoName: string, accessToken: string) => {
-    if (!directoryPath) {
-      throw new Error('Directory path is required');
+  interface CreateAndPushParams {
+    directoryPath: string;
+    repoName: string;
+    accessToken: string;
+    isPrivate?: boolean;
+  }
+
+  const createAndPushToGitHub = async (params: CreateAndPushParams | string, accessToken?: string, isPrivate: boolean = true) => {
+    // Handle both object parameter and individual parameters for backward compatibility
+    let pathToUse: string;
+    let repoName: string;
+    let tokenToUse: string;
+    let isPrivateRepo: boolean = true;
+    
+    if (typeof params === 'object') {
+      // New style: object parameter
+      pathToUse = params.directoryPath;
+      repoName = params.repoName;
+      tokenToUse = params.accessToken;
+      isPrivateRepo = params.isPrivate ?? true;
+    } else {
+      // Old style: individual parameters
+      pathToUse = directoryPath || '';
+      repoName = params;
+      tokenToUse = accessToken || '';
+      isPrivateRepo = isPrivate;
+      
+      if (!pathToUse) {
+        throw new Error('Directory path is required');
+      }
     }
 
     try {
@@ -80,9 +107,10 @@ export function useGitRepo(directoryPath?: string) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          directoryPath,
+          directoryPath: pathToUse,
           repoName,
-          accessToken,
+          accessToken: tokenToUse,
+          isPrivate: isPrivateRepo,
         }),
       });
 
@@ -93,7 +121,7 @@ export function useGitRepo(directoryPath?: string) {
 
       const result = await response.json();
       // Refresh Git info after successful push
-      await fetchGitInfo(directoryPath);
+      await fetchGitInfo(pathToUse);
       return result;
     } catch (err) {
       console.error('Error creating and pushing to GitHub:', err);
@@ -101,9 +129,32 @@ export function useGitRepo(directoryPath?: string) {
     }
   };
 
-  const pushToExistingRepo = async (remoteUrl: string, accessToken: string) => {
-    if (!directoryPath) {
-      throw new Error('Directory path is required');
+  interface PushToExistingParams {
+    directoryPath: string;
+    remoteUrl: string;
+    accessToken: string;
+  }
+
+  const pushToExistingRepo = async (params: PushToExistingParams | string, accessToken?: string) => {
+    // Handle both object parameter and individual parameters for backward compatibility
+    let pathToUse: string;
+    let urlToUse: string;
+    let tokenToUse: string;
+    
+    if (typeof params === 'object') {
+      // New style: object parameter
+      pathToUse = params.directoryPath;
+      urlToUse = params.remoteUrl;
+      tokenToUse = params.accessToken;
+    } else {
+      // Old style: individual parameters
+      pathToUse = directoryPath || '';
+      urlToUse = params;
+      tokenToUse = accessToken || '';
+      
+      if (!pathToUse) {
+        throw new Error('Directory path is required');
+      }
     }
 
     try {
@@ -113,9 +164,9 @@ export function useGitRepo(directoryPath?: string) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          directoryPath,
-          remoteUrl,
-          accessToken,
+          directoryPath: pathToUse,
+          remoteUrl: urlToUse,
+          accessToken: tokenToUse,
         }),
       });
 
@@ -126,7 +177,7 @@ export function useGitRepo(directoryPath?: string) {
 
       const result = await response.json();
       // Refresh Git info after successful push
-      await fetchGitInfo(directoryPath);
+      await fetchGitInfo(pathToUse);
       return result;
     } catch (err) {
       console.error('Error pushing to existing repository:', err);
@@ -143,6 +194,38 @@ export function useGitRepo(directoryPath?: string) {
     }
   }, [directoryPath]);
 
+  // Create a GitHub repository using the folder name
+  const createFromFolderName = async (params: { directoryPath: string; accessToken: string; isPrivate?: boolean }) => {
+    const { directoryPath, accessToken, isPrivate = true } = params;
+    
+    try {
+      const response = await fetch('/api/github/create-from-folder', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          directoryPath,
+          accessToken,
+          isPrivate,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to create repository from folder name');
+      }
+
+      const result = await response.json();
+      // Refresh Git info after successful push
+      await fetchGitInfo(directoryPath);
+      return result;
+    } catch (err) {
+      console.error('Error creating repository from folder name:', err);
+      throw err;
+    }
+  };
+
   return {
     gitInfo,
     loading,
@@ -150,5 +233,6 @@ export function useGitRepo(directoryPath?: string) {
     fetchGitInfo,
     createAndPushToGitHub,
     pushToExistingRepo,
+    createFromFolderName,
   };
 }

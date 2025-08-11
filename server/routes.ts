@@ -195,10 +195,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // API endpoint to create a new GitHub repository and push code
   app.post('/api/github/create-and-push', async (req, res) => {
     try {
-      const { directoryPath, repoName, accessToken } = req.body;
+      const { directoryPath, repoName, accessToken, isPrivate = true } = req.body;
       
-      if (!directoryPath || !repoName || !accessToken) {
-        return res.status(400).json({ error: 'Directory path, repository name, and access token are required' });
+      if (!directoryPath || !accessToken) {
+        return res.status(400).json({ error: 'Directory path and access token are required' });
       }
       
       // Validate the directory path
@@ -211,11 +211,82 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: 'Invalid directory path' });
       }
       
-      const result = await createAndPushToGitHub(directoryPath, repoName, accessToken);
-      return res.json(result);
+      // Validate GitHub token format
+      if (accessToken.length < 30) {
+        return res.status(400).json({ error: 'The provided GitHub token appears to be invalid. Please check your token and try again.' });
+      }
+      
+      // If repoName is not provided, use the folder name
+      let finalRepoName = repoName;
+      if (!finalRepoName) {
+        // Extract the folder name from the directory path
+        finalRepoName = path.basename(directoryPath);
+        console.log(`Repository name not provided. Using folder name: ${finalRepoName}`);
+      }
+      
+      // Validate repository name
+      if (!/^[a-zA-Z0-9._-]+$/.test(finalRepoName)) {
+        return res.status(400).json({ error: 'Repository name contains invalid characters. Use only letters, numbers, hyphens, underscores, and periods.' });
+      }
+      
+      console.log(`Creating and pushing to GitHub repository: ${finalRepoName} from ${directoryPath}`);
+      const result = await createAndPushToGitHub(directoryPath, finalRepoName, accessToken, isPrivate);
+      
+      if (result.success) {
+        return res.json(result);
+      } else {
+        return res.status(400).json({ error: result.message });
+      }
     } catch (error) {
       console.error('Error creating and pushing to GitHub:', error);
-      return res.status(500).json({ error: 'Failed to create and push to GitHub' });
+      return res.status(500).json({ error: 'Failed to create and push to GitHub: ' + (error.message || 'Unknown error') });
+    }
+  });
+  
+  // API endpoint to create a GitHub repository using folder name and push code
+  app.post('/api/github/create-from-folder', async (req, res) => {
+    try {
+      const { directoryPath, accessToken, isPrivate = true } = req.body;
+      
+      if (!directoryPath || !accessToken) {
+        return res.status(400).json({ error: 'Directory path and access token are required' });
+      }
+      
+      // Validate the directory path
+      try {
+        const stats = await fs.promises.stat(directoryPath);
+        if (!stats.isDirectory()) {
+          return res.status(400).json({ error: 'The provided path is not a directory' });
+        }
+      } catch (err) {
+        return res.status(400).json({ error: 'Invalid directory path' });
+      }
+      
+      // Validate GitHub token format
+      if (accessToken.length < 30) {
+        return res.status(400).json({ error: 'The provided GitHub token appears to be invalid. Please check your token and try again.' });
+      }
+      
+      // Extract the folder name from the directory path
+      const repoName = path.basename(directoryPath);
+      console.log(`Using folder name as repository name: ${repoName}`);
+      
+      // Validate repository name
+      if (!/^[a-zA-Z0-9._-]+$/.test(repoName)) {
+        return res.status(400).json({ error: 'Folder name contains invalid characters for a GitHub repository. Use only letters, numbers, hyphens, underscores, and periods.' });
+      }
+      
+      console.log(`Creating and pushing to GitHub repository: ${repoName} from ${directoryPath}`);
+      const result = await createAndPushToGitHub(directoryPath, repoName, accessToken, isPrivate);
+      
+      if (result.success) {
+        return res.json(result);
+      } else {
+        return res.status(400).json({ error: result.message });
+      }
+    } catch (error) {
+      console.error('Error creating and pushing to GitHub:', error);
+      return res.status(500).json({ error: 'Failed to create and push to GitHub: ' + (error.message || 'Unknown error') });
     }
   });
   
@@ -238,11 +309,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: 'Invalid directory path' });
       }
       
+      // Validate GitHub token format
+      if (accessToken.length < 30) {
+        return res.status(400).json({ error: 'The provided GitHub token appears to be invalid. Please check your token and try again.' });
+      }
+      
+      // Validate remote URL format
+      if (!remoteUrl.includes('github.com') || !remoteUrl.endsWith('.git')) {
+        return res.status(400).json({ error: 'The provided URL does not appear to be a valid GitHub repository URL. It should be in the format: https://github.com/username/repository.git' });
+      }
+      
+      console.log(`Pushing to existing GitHub repository: ${remoteUrl} from ${directoryPath}`);
       const result = await pushToExistingRepo(directoryPath, remoteUrl, accessToken);
-      return res.json(result);
+      
+      if (result.success) {
+        return res.json(result);
+      } else {
+        return res.status(400).json({ error: result.message });
+      }
     } catch (error) {
       console.error('Error pushing to existing repository:', error);
-      return res.status(500).json({ error: 'Failed to push to existing repository' });
+      return res.status(500).json({ error: 'Failed to push to existing repository: ' + (error.message || 'Unknown error') });
     }
   });
   

@@ -2,6 +2,7 @@ import { simpleGit, SimpleGit, SimpleGitOptions } from 'simple-git';
 import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
+import axios from 'axios';
 
 const stat = promisify(fs.stat);
 
@@ -124,9 +125,10 @@ export async function getGitRepoInfo(directoryPath: string): Promise<GitRepoInfo
  * @param directoryPath The directory containing the code to push
  * @param repoName The name of the new repository
  * @param accessToken GitHub personal access token
+ * @param isPrivate Whether the repository should be private (default: true)
  * @returns Result of the operation
  */
-export async function createAndPushToGitHub(directoryPath: string, repoName: string, accessToken: string): Promise<{ success: boolean; message: string }> {
+export async function createAndPushToGitHub(directoryPath: string, repoName: string, accessToken: string, isPrivate: boolean = true): Promise<{ success: boolean; message: string }> {
   try {
     // Check if directory exists
     try {
@@ -156,12 +158,131 @@ export async function createAndPushToGitHub(directoryPath: string, repoName: str
       await git.commit('Initial commit');
     }
 
+    // Extract username from token or use a default
+    // Note: Modern GitHub tokens don't contain username information
+    // We'll need to extract the username from the token or ask the user
+    let username = '';
+    
+    // If token contains username (older format tokens)
+    if (accessToken.includes(':')) {
+      username = accessToken.split(':')[0];
+    } else {
+      // For newer tokens, we'll use the token directly without username extraction
+      // The repository will be created under the user's account associated with the token
+      try {
+        // Try to get user info from GitHub API
+        const response = await axios.get('https://api.github.com/user', {
+          headers: {
+            'Authorization': `token ${accessToken}`,
+            'Accept': 'application/vnd.github.v3+json'
+          }
+        });
+        
+        if (response.status === 200) {
+          username = response.data.login;
+          console.log(`Successfully retrieved GitHub username: ${username}`);
+        } else {
+          console.error('Failed to get GitHub user info:', response.status, response.statusText);
+          return { success: false, message: `Failed to authenticate with GitHub. Please check your access token.` };
+        }
+      } catch (error) {
+        console.error('Error getting GitHub user info:', error.response?.data || error.message);
+        return { success: false, message: `Failed to authenticate with GitHub: ${error.response?.data?.message || error.message}` };
+      }
+    }
+    
+    if (!username) {
+      return { success: false, message: `Failed to determine GitHub username from token. Please check your token permissions.` };
+    }
+    
+    // Create the repository on GitHub
+    try {
+      console.log(`Creating GitHub repository: ${repoName} (private: ${isPrivate})`);
+      const createRepoResponse = await axios.post('https://api.github.com/user/repos', {
+        name: repoName,
+        private: isPrivate,
+        description: 'Created via uspace application',
+        auto_init: false
+      }, {
+        headers: {
+          Authorization: `token ${accessToken}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      });
+      
+      if (createRepoResponse.status === 201) {
+        console.log(`Repository created successfully: ${createRepoResponse.data.html_url}`);
+        console.log(`Repository visibility: ${createRepoResponse.data.private ? 'Private' : 'Public'}`);
+        console.log(`Repository owner: ${createRepoResponse.data.owner.login}`);
+      } else {
+        console.error(`Unexpected response status: ${createRepoResponse.status}`);
+        return { success: false, message: `Unexpected response when creating repository: ${createRepoResponse.statusText}` };
+      }
+    } catch (error) {
+      console.error('Error creating GitHub repository:', error.response?.data || error.message);
+      const errorMessage = error.response?.data?.message || error.message;
+      if (errorMessage.includes('already exists')) {
+        return { success: false, message: `Repository '${repoName}' already exists. Please use a different name or use the 'Push to existing repository' option.` };
+      }
+      return { success: false, message: `Failed to create GitHub repository: ${errorMessage}` };
+    }
+    
     // Create remote URL with access token
-    const remoteUrl = `https://${accessToken}@github.com/${accessToken.split(':')[0]}/${repoName}.git`;
+    let remoteUrl;
+    if (username) {
+      remoteUrl = `https://${accessToken}@github.com/${username}/${repoName}.git`;
+    } else {
+      // If we couldn't get the username, we can't create a proper remote URL
+      // This will cause the repository to not be visible in the user's account
+      return { success: false, message: `Failed to determine GitHub username from token. Please check your token permissions or try again.` };
+    }
 
     // Add remote and push
-    await git.addRemote('origin', remoteUrl);
-    await git.push('origin', 'master', ['--force']);
+    // Check if remote exists
+    const remotes = await git.getRemotes();
+    const originExists = remotes.some(remote => remote.name === 'origin');
+
+    if (originExists) {
+      // Set the URL for the existing remote
+      await git.remote(['set-url', 'origin', remoteUrl]);
+    } else {
+      // Add the remote
+      await git.addRemote('origin', remoteUrl);
+    }
+    
+    // Try to push to main first (newer repositories use main as default branch)
+    try {
+      console.log('Attempting to push to main branch...');
+      await git.push('origin', 'main', ['--force']);
+      console.log('Successfully pushed to main branch');
+    } catch (mainError) {
+      console.log('Push to main branch failed, trying master branch...', mainError.message);
+      // If main fails, try master (older repositories used master as default)
+      try {
+        await git.push('origin', 'master', ['--force']);
+        console.log('Successfully pushed to master branch');
+      } catch (masterError) {
+        console.log('Push to master branch failed, trying current branch...', masterError.message);
+        // If both fail, try to push the current branch
+        try {
+          const branchSummary = await git.branch();
+          if (branchSummary.current) {
+            console.log(`Pushing to current branch: ${branchSummary.current}`);
+            await git.push('origin', branchSummary.current, ['--force']);
+            console.log(`Successfully pushed to ${branchSummary.current} branch`);
+          } else {
+            console.log('No current branch found, creating and pushing to main branch');
+            await git.checkoutLocalBranch('main');
+            await git.push('origin', 'main', ['--force', '--set-upstream']);
+            console.log('Successfully created and pushed to main branch');
+          }
+        } catch (branchError) {
+          console.error('All push attempts failed:', branchError.message);
+          return { success: false, message: `Failed to push to repository: ${branchError.message}. Please check your access token and repository URL.` };
+        }
+      }
+    }
 
     return { success: true, message: 'Repository created and code pushed successfully' };
   } catch (error) {
@@ -219,6 +340,26 @@ export async function pushToExistingRepo(directoryPath: string, remoteUrl: strin
     if (remoteUrl.startsWith('https://github.com/')) {
       authenticatedRemoteUrl = remoteUrl.replace('https://github.com/', `https://${accessToken}@github.com/`);
     }
+    
+    // Verify GitHub access before pushing
+    try {
+      const response = await axios.get('https://api.github.com/user', {
+        headers: {
+          'Authorization': `token ${accessToken}`,
+          'Accept': 'application/vnd.github.v3+json'
+        }
+      });
+      
+      if (response.status !== 200) {
+        console.error('Failed to authenticate with GitHub:', response.status, response.statusText);
+        return { success: false, message: `Failed to authenticate with GitHub. Please check your access token.` };
+      }
+      
+      console.log(`Successfully authenticated as GitHub user: ${response.data.login}`);
+    } catch (error) {
+      console.error('Error authenticating with GitHub:', error.response?.data || error.message);
+      return { success: false, message: `Failed to authenticate with GitHub: ${error.response?.data?.message || error.message}` };
+    }
 
     // Check if remote exists
     const remotes = await git.getRemotes();
@@ -232,8 +373,40 @@ export async function pushToExistingRepo(directoryPath: string, remoteUrl: strin
       await git.addRemote('origin', authenticatedRemoteUrl);
     }
 
-    // Push to remote
-    await git.push('origin', 'master', ['--force']);
+    // Try to determine the default branch of the remote repository
+    // First, try to push to main (newer repositories use main as default branch)
+    try {
+      console.log('Attempting to push to main branch...');
+      await git.push('origin', 'main', ['--force']);
+      console.log('Successfully pushed to main branch');
+    } catch (mainError) {
+      console.log('Push to main branch failed, trying master branch...', mainError.message);
+      // If main fails, try master (older repositories used master as default)
+      try {
+        await git.push('origin', 'master', ['--force']);
+        console.log('Successfully pushed to master branch');
+      } catch (masterError) {
+        console.log('Push to master branch failed, trying current branch...', masterError.message);
+        // If both fail, try to push the current branch or create a new branch
+        try {
+          // Get current branch
+          const branchSummary = await git.branch();
+          if (branchSummary.current) {
+            console.log(`Pushing to current branch: ${branchSummary.current}`);
+            await git.push('origin', branchSummary.current, ['--force']);
+            console.log(`Successfully pushed to ${branchSummary.current} branch`);
+          } else {
+            console.log('No current branch found, creating and pushing to main branch');
+            await git.checkoutLocalBranch('main');
+            await git.push('origin', 'main', ['--force', '--set-upstream']);
+            console.log('Successfully created and pushed to main branch');
+          }
+        } catch (branchError) {
+          console.error('All push attempts failed:', branchError.message);
+          return { success: false, message: `Failed to push to repository: ${branchError.message}. Please check your access token and repository URL.` };
+        }
+      }
+    }
 
     return { success: true, message: 'Code pushed to existing repository successfully' };
   } catch (error) {
